@@ -295,6 +295,21 @@ public sealed class AudioDeviceService : IMMNotificationClient, IDisposable
         }
     }
 
+    internal string? GetSavedEndpointName(string id)
+    {
+        if (_enumerator.GetDevice(id, out var device) != 0)
+            return null;
+
+        try
+        {
+            return GetFriendlyName(device);
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(device);
+        }
+    }
+
     #region IMMNotificationClient
 
     void IMMNotificationClient.OnDeviceStateChanged(string deviceId, uint newState) => DevicesChanged?.Invoke();

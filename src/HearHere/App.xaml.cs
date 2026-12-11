@@ -47,7 +47,7 @@ public partial class App : Application
                 Shutdown();
             };
 
-            UpdateTooltip();
+            RefreshPlaybackDevices();
 
             // Hotkeys
             _hotkeyManager = new GlobalHotkeyManager();
@@ -55,7 +55,7 @@ public partial class App : Application
             RegisterHotkeys();
 
             // Listen for device changes
-            _audioService.DevicesChanged += () => Dispatcher.BeginInvoke(UpdateTooltip);
+            _audioService.DevicesChanged += () => Dispatcher.BeginInvoke(RefreshPlaybackDevices);
             _audioService.DefaultDeviceChanged += _ => Dispatcher.BeginInvoke(UpdateTooltip);
 
             Log.Write("HearHere started successfully.");
@@ -101,6 +101,15 @@ public partial class App : Application
         var devices = _audioService.GetPlaybackDevices();
         var def = devices.FirstOrDefault(d => d.IsDefault);
         _tray.UpdateTooltip(def?.FriendlyName ?? "No device");
+    }
+
+    private void RefreshPlaybackDevices()
+    {
+        var devices = _audioService.GetPlaybackDevices();
+        if (_settingsWindow == null && _config.ReconcileDevices(devices, _audioService.GetSavedEndpointName))
+            _config.Save();
+
+        _tray.UpdateTooltip(devices.FirstOrDefault(d => d.IsDefault)?.FriendlyName ?? "No device");
     }
 
     private void RegisterHotkeys()
@@ -150,7 +159,11 @@ public partial class App : Application
             RegisterHotkeys();
             UpdateTooltip();
         });
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            RefreshPlaybackDevices();
+        };
         _settingsWindow.Show();
     }
 

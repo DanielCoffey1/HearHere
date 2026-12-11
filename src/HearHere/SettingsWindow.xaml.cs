@@ -15,6 +15,7 @@ public partial class SettingsWindow : Window
     private readonly AudioDeviceService _audioService;
     private readonly AppConfig _config;
     private readonly Action _onSaved;
+    private List<AudioDevice> _visibleDevices = new();
     public ObservableCollection<DeviceViewModel> Devices { get; } = new();
     public ObservableCollection<DeviceDefaultViewModel> Defaults { get; } = new();
 
@@ -46,6 +47,10 @@ public partial class SettingsWindow : Window
     private void RefreshDevices()
     {
         var devices = _audioService.GetPlaybackDevices();
+        _visibleDevices = devices;
+        if (_config.ReconcileDevices(devices, _audioService.GetSavedEndpointName))
+            _config.Save();
+
         var enabledIds = _config.EnabledDeviceIds;
 
         // Build list: enabled devices in config order first, then remaining
@@ -79,12 +84,13 @@ public partial class SettingsWindow : Window
             .GroupBy(d => d.DeviceId)
             .ToDictionary(g => g.Key, g => g.Last());
         string? currentDefaultId = devices.FirstOrDefault(d => d.IsDefault)?.Id;
+        bool hasConfiguredPrimary = _config.DeviceDefaults.Any(d => d.IsPrimary);
 
         Defaults.Clear();
         foreach (var dev in devices)
         {
             int volume = 50;
-            bool isPrimary = dev.Id == currentDefaultId;
+            bool isPrimary = !hasConfiguredPrimary && dev.Id == currentDefaultId;
 
             if (configuredDefaults.TryGetValue(dev.Id, out var configured))
             {
@@ -106,7 +112,7 @@ public partial class SettingsWindow : Window
             });
         }
 
-        if (!Defaults.Any(d => d.IsPrimary) && Defaults.Count > 0)
+        if (!hasConfiguredPrimary && !Defaults.Any(d => d.IsPrimary) && Defaults.Count > 0)
             Defaults[0].IsPrimary = true;
     }
 
@@ -216,16 +222,35 @@ public partial class SettingsWindow : Window
             }
         }
 
-        _config.EnabledDeviceIds = Devices.Where(d => d.IsEnabled).Select(d => d.Id).ToList();
+        var visibleIds = _visibleDevices.Select(d => d.Id).ToHashSet();
+        var enabledIds = new Queue<string>(Devices.Where(d => d.IsEnabled).Select(d => d.Id));
+        var savedOrder = new List<string>();
+        foreach (var id in _config.EnabledDeviceIds)
+        {
+            if (!visibleIds.Contains(id))
+                savedOrder.Add(id);
+            else if (enabledIds.TryDequeue(out var nextId))
+                savedOrder.Add(nextId);
+        }
+        savedOrder.AddRange(enabledIds);
+        _config.EnabledDeviceIds = savedOrder;
         _config.NextDeviceHotkey = _nextHotkey;
         _config.PreviousDeviceHotkey = _prevHotkey;
         _config.ApplyDefaultsHotkey = _defaultsHotkey;
+        var unavailableDefaults = _config.DeviceDefaults.Where(d => !visibleIds.Contains(d.DeviceId)).ToList();
+        if (Defaults.Any(d => d.IsPrimary))
+        {
+            foreach (var unavailable in unavailableDefaults)
+                unavailable.IsPrimary = false;
+        }
+
         _config.DeviceDefaults = Defaults.Select(d => new DeviceDefault
         {
             DeviceId = d.Id,
             Volume = d.Volume,
             IsPrimary = d.IsPrimary
-        }).ToList();
+        }).Concat(unavailableDefaults).ToList();
+        _config.ReconcileDevices(_visibleDevices, _audioService.GetSavedEndpointName);
         _config.StartWithWindows = StartupCheckBox.IsChecked == true;
         _config.Save();
 
